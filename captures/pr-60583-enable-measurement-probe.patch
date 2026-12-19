@@ -1,0 +1,186 @@
+diff --git a/packages/rn-tester/android/app/src/main/java/com/facebook/react/uiapp/RNTesterApplication.kt b/packages/rn-tester/android/app/src/main/java/com/facebook/react/uiapp/RNTesterApplication.kt
+index 7e8c9f7..5141ea9 100644
+--- a/packages/rn-tester/android/app/src/main/java/com/facebook/react/uiapp/RNTesterApplication.kt
++++ b/packages/rn-tester/android/app/src/main/java/com/facebook/react/uiapp/RNTesterApplication.kt
+@@ -26,6 +26,7 @@ import com.facebook.react.common.assets.ReactFontManager
+ import com.facebook.react.defaults.DefaultReactHost
+ import com.facebook.react.module.model.ReactModuleInfo
+ import com.facebook.react.module.model.ReactModuleInfoProvider
++import com.facebook.react.uiapp.component.MeasuredLeafViewManager
+ import com.facebook.react.uiapp.component.MyLegacyViewManager
+ import com.facebook.react.uiapp.component.MyNativeViewManager
+ import com.facebook.react.uiapp.component.ReportFullyDrawnViewManager
+@@ -86,6 +87,7 @@ internal class RNTesterApplication : Application(), ReactApplication {
+                             "RNTMyNativeView",
+                             "RNTMyLegacyNativeView",
+                             "RNTReportFullyDrawnView",
++                            "RNTMeasuredLeaf",
+                         )
+ 
+                     override fun createViewManagers(
+@@ -95,6 +97,7 @@ internal class RNTesterApplication : Application(), ReactApplication {
+                             MyNativeViewManager(),
+                             MyLegacyViewManager(reactContext),
+                             ReportFullyDrawnViewManager(),
++                            MeasuredLeafViewManager(),
+                         )
+ 
+                     override fun createViewManager(
+@@ -105,6 +108,7 @@ internal class RNTesterApplication : Application(), ReactApplication {
+                           "RNTMyNativeView" -> MyNativeViewManager()
+                           "RNTMyLegacyNativeView" -> MyLegacyViewManager(reactContext)
+                           "RNTReportFullyDrawnView" -> ReportFullyDrawnViewManager()
++                          "RNTMeasuredLeaf" -> MeasuredLeafViewManager()
+                           else -> null
+                         }
+                   },
+diff --git a/packages/rn-tester/android/app/src/main/java/com/facebook/react/uiapp/component/MeasuredLeafViewManager.kt b/packages/rn-tester/android/app/src/main/java/com/facebook/react/uiapp/component/MeasuredLeafViewManager.kt
+new file mode 100644
+index 0000000..2afd8d9
+--- /dev/null
++++ b/packages/rn-tester/android/app/src/main/java/com/facebook/react/uiapp/component/MeasuredLeafViewManager.kt
+@@ -0,0 +1,15 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++package com.facebook.react.uiapp.component
++
++import com.facebook.react.views.view.ReactViewManager
++
++/** Mounts `RNTMeasuredLeaf`, which its C++ shadow node measures, as a plain view. */
++internal class MeasuredLeafViewManager : ReactViewManager() {
++  override fun getName(): String = "RNTMeasuredLeaf"
++}
+diff --git a/packages/rn-tester/android/app/src/main/jni/MeasuredLeaf.h b/packages/rn-tester/android/app/src/main/jni/MeasuredLeaf.h
+new file mode 100644
+index 0000000..5fea20b
+--- /dev/null
++++ b/packages/rn-tester/android/app/src/main/jni/MeasuredLeaf.h
+@@ -0,0 +1,101 @@
++/*
++ * Copyright (c) Meta Platforms, Inc. and affiliates.
++ *
++ * This source code is licensed under the MIT license found in the
++ * LICENSE file in the root directory of this source tree.
++ */
++
++#pragma once
++
++#include <React/ComponentRegistry.h>
++#include <React/RendererCore.h>
++#include <React/View.h>
++
++namespace facebook::react {
++
++// NOLINTNEXTLINE(modernize-avoid-c-arrays)
++inline constexpr char MeasuredLeafComponentName[] = "RNTMeasuredLeaf";
++
++class MeasuredLeafProps final : public ViewProps {
++ public:
++  MeasuredLeafProps() = default;
++  MeasuredLeafProps(
++      const PropsParserContext& context,
++      const MeasuredLeafProps& sourceProps,
++      const RawProps& rawProps)
++      : ViewProps(context, sourceProps, rawProps),
++        contentHeight(convertRawProp(
++            context,
++            rawProps,
++            "contentHeight",
++            sourceProps.contentHeight,
++            Float{40})),
++        scalesWithFont(convertRawProp(
++            context,
++            rawProps,
++            "scalesWithFont",
++            sourceProps.scalesWithFont,
++            false)) {}
++
++  void setProp(
++      const PropsParserContext& context,
++      RawPropsPropNameHash hash,
++      const char* propName,
++      const RawValue& value) {
++    ViewProps::setProp(context, hash, propName, value);
++
++    static auto defaults = MeasuredLeafProps{};
++
++    switch (hash) {
++      RAW_SET_PROP_SWITCH_CASE_BASIC(contentHeight);
++      RAW_SET_PROP_SWITCH_CASE_BASIC(scalesWithFont);
++    }
++  }
++
++  Float contentHeight{40};
++  bool scalesWithFont{false};
++};
++
++/*
++ * A leaf measured by its own content height, scaled by the font scale where
++ * `scalesWithFont` asks for it. Its constructor connects the measure function
++ * with `enableMeasurement()`, and it sets no `MeasurableYogaNode` trait.
++ */
++class MeasuredLeafShadowNode final
++    : public ConcreteViewShadowNode<
++          MeasuredLeafComponentName,
++          MeasuredLeafProps> {
++ public:
++  using Base =
++      ConcreteViewShadowNode<MeasuredLeafComponentName, MeasuredLeafProps>;
++  using Base::Base;
++
++  MeasuredLeafShadowNode(
++      const ShadowNodeFragment& fragment,
++      const ShadowNodeFamily::Shared& family,
++      ShadowNodeTraits traits)
++      : Base(fragment, family, traits) {
++    enableMeasurement();
++  }
++
++  static ShadowNodeTraits BaseTraits() {
++    auto traits = Base::BaseTraits();
++    traits.set(ShadowNodeTraits::Trait::LeafYogaNode);
++    return traits;
++  }
++
++  Size measureContent(
++      const LayoutContext& layoutContext,
++      const LayoutConstraints& layoutConstraints) const override {
++    const auto& props = getConcreteProps();
++    const Float scale =
++        props.scalesWithFont ? layoutContext.fontSizeMultiplier : 1;
++    return layoutConstraints.clamp(
++        {.width = 0, .height = props.contentHeight * scale});
++  }
++};
++
++using MeasuredLeafComponentDescriptor =
++    ConcreteComponentDescriptor<MeasuredLeafShadowNode>;
++
++} // namespace facebook::react
+diff --git a/packages/rn-tester/android/app/src/main/jni/OnLoad.cpp b/packages/rn-tester/android/app/src/main/jni/OnLoad.cpp
+index c54faff..e72f628 100644
+--- a/packages/rn-tester/android/app/src/main/jni/OnLoad.cpp
++++ b/packages/rn-tester/android/app/src/main/jni/OnLoad.cpp
+@@ -13,6 +13,8 @@
+ #include <ReactCommon/SampleTurboModuleJSIBindings.h>
+ #include <fbjni/fbjni.h>
+ 
++#include "MeasuredLeaf.h"
++
+ #ifdef REACT_NATIVE_APP_CODEGEN_HEADER
+ #include REACT_NATIVE_APP_CODEGEN_HEADER
+ #endif
+@@ -24,6 +26,8 @@ namespace facebook::react {
+ 
+ void registerComponents(
+     std::shared_ptr<const ComponentDescriptorProviderRegistry> registry) {
++  registry->add(
++      concreteComponentDescriptorProvider<MeasuredLeafComponentDescriptor>());
+ #ifdef REACT_NATIVE_APP_COMPONENT_REGISTRATION
+   REACT_NATIVE_APP_COMPONENT_REGISTRATION(registry);
+ #endif
